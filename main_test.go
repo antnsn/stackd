@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +131,39 @@ func TestExtractErrorSummary(t *testing.T) {
 	}
 	if !strings.Contains(got, "line7") {
 		t.Fatalf("summary should keep the final line, got %q", got)
+	}
+}
+
+func TestSyncSkipsBusyRepo(t *testing.T) {
+	const repo = "busy-test-repo"
+	mu := repoLock(repo)
+	mu.Lock()
+	t.Cleanup(func() { mu.Unlock(); repoLocks.Delete(repo) })
+	for _, manual := range []bool{false, true} {
+		if syncRepoFromDB(context.Background(), db.RepoDB{Name: repo}, t.TempDir(), nil, nil, nil, nil, InfisicalConfig{}, nil, time.Minute, manual) {
+			t.Fatalf("manual=%v: busy repo should be skipped", manual)
+		}
+	}
+	trigger := make(chan string, 1)
+	requeueSync(context.Background(), trigger, repo, 0)
+	if got := <-trigger; got != repo {
+		t.Fatalf("requeued %q", got)
+	}
+}
+
+func TestRemoveStaleKeys(t *testing.T) {
+	dir := t.TempDir()
+	key, known := filepath.Join(dir, "stackd-key-123"), filepath.Join(dir, "known_hosts")
+	for _, p := range []string{key, known} {
+		if err := os.WriteFile(p, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeStaleKeys(dir)
+	if _, err := os.Stat(key); !os.IsNotExist(err) {
+		t.Fatalf("stale key still present: %v", err)
+	}
+	if _, err := os.Stat(known); err != nil {
+		t.Fatalf("known_hosts removed: %v", err)
 	}
 }

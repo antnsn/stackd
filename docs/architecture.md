@@ -44,7 +44,10 @@ flowchart TD
     G -- Yes --> I{SHA changed?}
     I -- No --> J[Update state: ok] --> D
     I -- Yes --> K[For each stack in stacksDir]
-    K --> L[docker compose up -d]
+    K --> K2{Non-compose files in stack dir\nchanged since last apply?}
+    K2 -- No --> L[docker compose up -d]
+    K2 -- Yes --> L2[docker compose up -d\n--force-recreate]
+    L2 --> M
     L --> M{Apply OK?}
     M -- No --> N[Log error\nUpdate stack state\nEmit activity event]
     M -- Yes --> O[Update stack state\nRefresh containers\nEmit activity event]
@@ -57,6 +60,16 @@ flowchart TD
 Manual sync requests from `POST /api/sync/{repo}` skip the ticker and inject the repo name directly into the sync channel, resetting any active backoff first.
 
 Per-stack apply requests (`POST /api/stacks/{repo}/{stack}/apply`) pull the repo then apply only the target stack.
+
+### Detecting changed config files
+
+`docker compose up -d` only recreates a container when its compose definition changes. If a commit touches just a mounted file such as `./config.yaml`, compose reports `Running` and the container keeps the old content. stackd therefore diffs each stack directory against the commit it was last successfully applied at, and adds `--force-recreate` when any other file changed. Changes to the compose files, `infisical.toml`, `README.md`, `LICENSE` and git metadata at the top of the stack directory do not count. A recreate affects every container in that stack.
+
+The last applied commit is stored per stack as a git ref (`refs/stackd/applied/…`) inside the clone. It survives restarts as long as `CLONE_DIR` is persisted, and does not move when an apply fails, so the recreate is retried the next time the stack is applied. After a fresh clone there is nothing to compare with, and a plain `up -d` is run. If the old commit is known but no longer available (force-push), the stack is recreated.
+
+stackd never force-recreates the stack it runs in itself, since that would stop it halfway. It logs a warning instead. This is not detected when stackd runs with `network_mode: container:…`.
+
+Only files inside the stack's own directory are considered. Changes to files shared between stacks (e.g. `../shared/app.conf`) do not trigger a recreate, and images are not rebuilt for stacks using `build:`.
 
 ---
 

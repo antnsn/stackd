@@ -21,6 +21,7 @@ services:
       - DB_URL=sqlite:///data/stackd.db
     volumes:
       - /path/to/stackd-data:/data          # persists stackd.db
+      - /var/lib/stackd/repos:/var/lib/stackd/repos
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
