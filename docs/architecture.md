@@ -67,7 +67,7 @@ Per-stack apply requests (`POST /api/stacks/{repo}/{stack}/apply`) pull the repo
 
 The last applied commit is stored per stack as a git ref (`refs/stackd/applied/…`) inside the clone. It survives restarts as long as `CLONE_DIR` is persisted, and does not move when an apply fails, so the recreate is retried the next time the stack is applied. After a fresh clone there is nothing to compare with, and a plain `up -d` is run. If the old commit is known but no longer available (force-push), the stack is recreated.
 
-stackd never force-recreates the stack it runs in itself, since that would stop it halfway. It logs a warning instead.
+stackd never force-recreates the stack it runs in itself, since that would stop it halfway. It logs a warning instead. This is not detected when stackd runs with `network_mode: container:…`.
 
 Only files inside the stack's own directory are considered. Changes to files shared between stacks (e.g. `../shared/app.conf`) do not trigger a recreate, and images are not rebuilt for stacks using `build:`.
 

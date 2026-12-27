@@ -210,3 +210,54 @@ func TestRunStacksSyncSymlinkedStacksDir(t *testing.T) {
 	f.expect("", a, appUp)
 	f.expect(a, b, appRecreate)
 }
+
+func TestRunStacksSyncKeepsBaselineWhenInterrupted(t *testing.T) {
+	f := newSyncFixture(t)
+	a := f.commit(map[string]string{"stacks/app/compose.yaml": "1", "stacks/app/config.yaml": "1"})
+	b := f.commit(map[string]string{"stacks/app/config.yaml": "2"})
+	// Planned but never applied, then restarted with the clone already at b.
+	planStack(context.Background(), f.repo, filepath.Join(f.repo, "stacks", "app"), a, b)
+	f.expect(b, b, appRecreate)
+}
+
+func TestPostponedPlanIsNotRecorded(t *testing.T) {
+	f := newSyncFixture(t)
+	a := f.commit(map[string]string{"stacks/app/compose.yaml": "1"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // git cannot run, which must not be mistaken for a missing commit
+	plan := planStack(ctx, f.repo, filepath.Join(f.repo, "stacks", "app"), a, a)
+	if !plan.postponed || plan.recreate {
+		t.Fatalf("plan=%+v", plan)
+	}
+	if applyPlan(context.Background(), plan, f.repo, a, "r", state.New(), docker.NewHolder(nil), InfisicalConfig{}, nil) {
+		t.Fatal("postponed stack reported as complete")
+	}
+	if refs := f.git("for-each-ref", "refs/stackd"); refs != "" {
+		t.Fatalf("postponed stack was recorded: %s", refs)
+	}
+}
+
+func TestDeclaredProjectName(t *testing.T) {
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"none", map[string]string{"compose.yaml": "services:\n  a:\n    name: x\n"}, ""},
+		{"compose", map[string]string{"compose.yaml": "name: \"infra\"\nservices: {}\n"}, "infra"},
+		{"env wins", map[string]string{"compose.yaml": "name: infra\n", ".env": "A=1\nCOMPOSE_PROJECT_NAME=core\n"}, "core"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for n, c := range tt.files {
+				if err := os.WriteFile(filepath.Join(dir, n), []byte(c), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := declaredProjectName(dir); got != tt.want {
+				t.Fatalf("got %q want %q", got, tt.want)
+			}
+		})
+	}
+}

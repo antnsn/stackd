@@ -76,6 +76,14 @@ func updateRef(ctx context.Context, repoDir string, args ...string) error {
 	return nil
 }
 
+// CommitMissing reports whether the object is confirmed absent from the clone,
+// as opposed to git failing for another reason.
+func CommitMissing(ctx context.Context, repoDir, sha string) bool {
+	err := execpg.CommandContext(ctx, "git", "-C", repoDir, "cat-file", "-e", sha).Run()
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
+}
+
 // ChangedFiles lists files under dir (relative to the repo root) that differ
 // between two commits. Paths are relative to the repo root. Renames are
 // reported as a deletion plus an addition so a file moved out of dir counts.

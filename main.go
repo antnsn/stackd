@@ -632,6 +632,7 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 
 	// A non-empty oldSHA that differs re-applies; an empty oldSHA (fresh start)
 	// always differs from a real SHA, so it is covered by newSHA != oldSHA.
+	syncedSHA := newSHA
 	if newSHA != oldSHA {
 		stacksDir := filepath.Join(destDir, repo.StacksDir)
 		// After a restart the last synced commit is only known from the clone.
@@ -639,7 +640,9 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 		if fromSHA == "" {
 			fromSHA = prevSHA
 		}
-		runStacksSync(ctx, destDir, stacksDir, repoName, fromSHA, newSHA, store, holder, infisicalCfg, bus)
+		if !runStacksSync(ctx, destDir, stacksDir, repoName, fromSHA, newSHA, store, holder, infisicalCfg, bus) {
+			syncedSHA = oldSHA // not done: makes the next sync run the stacks again
+		}
 	} else {
 		// Scheduled syncs run every interval, so only surface no-ops when asked for.
 		level := slog.LevelDebug
@@ -656,7 +659,7 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 		store.UpdateRepo(state.RepoState{
 			Name:     repoName,
 			LastSync: time.Now(),
-			LastSHA:  newSHA,
+			LastSHA:  syncedSHA,
 			Status:   state.StatusOK,
 		})
 	}

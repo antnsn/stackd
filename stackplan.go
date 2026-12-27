@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,9 @@ type stackPlan struct {
 	rel      string   // slash-separated path relative to the repo root; "" if not tracked in the repo
 	changed  []string // files changed since the last successful apply, relative to the repo root
 	recreate bool     // containers must be recreated even if compose sees no change
+	// postponed means it could not be determined whether to recreate, or whether
+	// that is safe. Nothing is recorded, so a later sync evaluates it again.
+	postponed bool
 }
 
 // needsRecreate reports whether any changed file is one compose would not
@@ -93,39 +97,68 @@ func planStack(ctx context.Context, repoDir, stackDir, fallbackSHA, headSHA stri
 	ctx, cancel := context.WithTimeout(ctx, gitQueryTimeout)
 	defer cancel()
 
-	plan.changed, err = changedSinceApply(ctx, repoDir, rel, fallbackSHA, headSHA)
-	if err != nil {
-		// Something may have changed but we cannot tell what (e.g. the old
-		// commit was force-pushed away). Stale config is worse than a restart.
-		slog.Warn("cannot determine stack changes, recreating", "stack", plan.name, "err", err)
+	base, err := git.AppliedSHA(ctx, repoDir, rel)
+	recorded := base != ""
+	if err == nil && !recorded {
+		base = fallbackSHA
+	}
+	if err == nil && base != "" && git.CommitMissing(ctx, repoDir, base) {
+		// Force-pushed away, so we cannot tell what changed. Stale config is
+		// worse than a restart.
+		slog.Warn("last applied commit is gone, recreating stack", "stack", plan.name, "sha", base)
 		plan.recreate = true
 		return plan
 	}
-	pending, err := git.RecreatePending(ctx, repoDir, rel)
+	if err == nil && base != "" && !recorded {
+		// Record the baseline before anything is applied, so an interrupted sync
+		// still compares from here after a restart.
+		err = git.SetAppliedSHA(ctx, repoDir, rel, base)
+	}
+	if err == nil && base != "" && base != headSHA {
+		plan.changed, err = git.ChangedFiles(ctx, repoDir, base, headSHA, rel)
+	}
+	var pending bool
+	if err == nil {
+		pending, err = git.RecreatePending(ctx, repoDir, rel)
+	}
 	if err != nil {
-		slog.Warn("cannot read pending recreate", "stack", plan.name, "err", err)
+		slog.Warn("cannot determine stack changes, will retry", "stack", plan.name, "err", err)
+		plan.postponed = true
+		return plan
 	}
 	plan.recreate = pending || needsRecreate(plan.changed, rel)
 	return plan
 }
 
-func changedSinceApply(ctx context.Context, repoDir, rel, fallbackSHA, headSHA string) ([]string, error) {
-	base, err := git.AppliedSHA(ctx, repoDir, rel)
-	if err != nil {
-		return nil, err
-	}
-	if base == "" {
-		base = fallbackSHA
-	}
-	if base == "" || base == headSHA {
-		return nil, nil
-	}
-	return git.ChangedFiles(ctx, repoDir, base, headSHA, rel)
-}
-
 // skippedSelfRecreate remembers stacks whose recreate was skipped because stackd
 // runs in them (key: stack dir), so the warning repeats until stackd is restarted.
 var skippedSelfRecreate sync.Map
+
+var (
+	composeNameRe    = regexp.MustCompile(`(?m)^name:[ \t]*["']?([a-z0-9][a-z0-9_-]*)`)
+	envProjectNameRe = regexp.MustCompile(`(?m)^COMPOSE_PROJECT_NAME=["']?([a-z0-9][a-z0-9_-]*)`)
+)
+
+// declaredProjectName returns the project name set explicitly in the stack's
+// .env or compose file (in compose's order of precedence), or "".
+func declaredProjectName(stackDir string) string {
+	if data, err := os.ReadFile(filepath.Join(stackDir, ".env")); err == nil {
+		if m := envProjectNameRe.FindSubmatch(data); m != nil {
+			return string(m[1])
+		}
+	}
+	for _, name := range compose.Candidates {
+		data, err := os.ReadFile(filepath.Join(stackDir, name))
+		if err != nil {
+			continue
+		}
+		if m := composeNameRe.FindSubmatch(data); m != nil {
+			return string(m[1])
+		}
+		return ""
+	}
+	return ""
+}
 
 // managesSelf reports whether stackd's own container belongs to the stack.
 // Recreating it would kill the compose process before the replacement starts.
@@ -140,20 +173,20 @@ func managesSelf(ctx context.Context, holder *docker.ClientHolder, stackDir stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return client.ContainerInStack(ctx, id, stackDir)
+	return client.ContainerInStack(ctx, id, stackDir, declaredProjectName(stackDir))
 }
 
 // applyPlan applies a planned stack and, on success, records headSHA as its
 // last applied commit. A forced recreate is marked as pending until it
-// succeeds, so a half-finished one is redone even if the change is reverted.
-func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) {
-	postponed := false // recreate is needed but must wait for a later apply
+// succeeds, so a half-finished one is redone even if the change is reverted. It returns
+// false when the stack was postponed and must be synced again.
+func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) bool {
 	if _, skipped := skippedSelfRecreate.Load(plan.dir); plan.recreate || skipped {
 		self, err := managesSelf(ctx, holder, plan.dir)
 		switch {
 		case err != nil:
 			slog.Warn("cannot tell whether stackd runs in this stack, postponing recreate", "repo", repoName, "stack", plan.name, "err", err)
-			postponed = plan.recreate
+			plan.postponed = plan.postponed || plan.recreate
 			plan.recreate = false
 		case self:
 			slog.Warn("not recreating the stack stackd itself runs in, recreate it manually to pick up changed files", "repo", repoName, "stack", plan.name)
@@ -164,7 +197,7 @@ func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName s
 	if len(plan.changed) > 0 {
 		slog.Info("stack has changes", "repo", repoName, "stack", plan.name, "sha", headSHA, "files", plan.changed, "forceRecreate", plan.recreate)
 	}
-	track := plan.rel != "" && headSHA != ""
+	track := plan.rel != "" && headSHA != "" && !plan.postponed
 	record := func(what string, fn func(context.Context) error) {
 		refCtx, cancel := context.WithTimeout(ctx, gitQueryTimeout)
 		defer cancel()
@@ -172,26 +205,24 @@ func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName s
 			slog.Warn("failed to record "+what, "repo", repoName, "stack", plan.name, "err", err)
 		}
 	}
-	if track && (plan.recreate || postponed) {
+	if track && plan.recreate {
 		record("pending recreate", func(c context.Context) error {
 			return git.SetRecreatePending(c, repoDir, plan.rel, headSHA)
 		})
 	}
 	if err := applyStack(ctx, plan.dir, plan.name, repoName, store, holder, infisicalCfg, bus, plan.recreate); err != nil {
-		return // already logged and recorded by applyStack
+		return !plan.postponed // already logged and recorded by applyStack
 	}
 	if !track {
-		return
+		return !plan.postponed
 	}
 	record("applied commit", func(c context.Context) error {
 		if err := git.SetAppliedSHA(c, repoDir, plan.rel, headSHA); err != nil {
 			return err
 		}
-		if postponed {
-			return nil
-		}
 		return git.ClearRecreatePending(c, repoDir, plan.rel)
 	})
+	return true
 }
 
 // discoverStacks returns the directories under stacksDir that contain a
@@ -224,12 +255,13 @@ func discoverStacks(stacksDir, repoName string) ([]string, error) {
 }
 
 // runStacksSync applies every stack in stacksDir at commit toSHA, after logging
-// which commits the sync moved between and which stacks have changes.
-func runStacksSync(ctx context.Context, repoDir, stacksDir, repoName, fromSHA, toSHA string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) {
+// which commits the sync moved between and which stacks have changes. It returns
+// false when a stack was postponed and the sync must be repeated.
+func runStacksSync(ctx context.Context, repoDir, stacksDir, repoName, fromSHA, toSHA string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) bool {
 	dirs, err := discoverStacks(stacksDir, repoName)
 	if err != nil {
 		slog.Error("failed to read stacks dir", "repo", repoName, "dir", stacksDir, "err", err)
-		return
+		return true
 	}
 	plans := make([]stackPlan, 0, len(dirs))
 	changed, recreated := []string{}, []string{}
@@ -245,7 +277,11 @@ func runStacksSync(ctx context.Context, repoDir, stacksDir, repoName, fromSHA, t
 	}
 	slog.Info("repo synced", "repo", repoName, "from", fromSHA, "to", toSHA,
 		"stacks", len(plans), "changedStacks", changed, "forceRecreate", recreated)
+	complete := true
 	for _, plan := range plans {
-		applyPlan(ctx, plan, repoDir, toSHA, repoName, store, holder, infisicalCfg, bus)
+		if !applyPlan(ctx, plan, repoDir, toSHA, repoName, store, holder, infisicalCfg, bus) {
+			complete = false
+		}
 	}
+	return complete
 }

@@ -33,8 +33,9 @@ func SelfContainerID() string {
 }
 
 // ContainerInStack reports whether a container belongs to the compose stack in
-// stackDir, by project directory or by the default project name.
-func (c *Client) ContainerInStack(ctx context.Context, containerID, stackDir string) (bool, error) {
+// stackDir, by project directory or project name. declaredName is the name set in
+// the stack's files, or "" for compose's directory-based default.
+func (c *Client) ContainerInStack(ctx context.Context, containerID, stackDir, declaredName string) (bool, error) {
 	insp, err := c.cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
 	if err != nil {
 		return false, fmt.Errorf("inspect container %s: %w", containerID, err)
@@ -42,11 +43,15 @@ func (c *Client) ContainerInStack(ctx context.Context, containerID, stackDir str
 	if insp.Container.Config == nil {
 		return false, fmt.Errorf("inspect container %s: no config returned", containerID)
 	}
-	return labelsMatchStack(insp.Container.Config.Labels, stackDir), nil
+	return labelsMatchStack(insp.Container.Config.Labels, stackDir, declaredName), nil
 }
 
-func labelsMatchStack(labels map[string]string, stackDir string) bool {
+func labelsMatchStack(labels map[string]string, stackDir, declaredName string) bool {
+	name := declaredName
+	if name == "" {
+		name = composeProjectName(stackDir)
+	}
 	workDir, project := labels["com.docker.compose.project.working_dir"], labels["com.docker.compose.project"]
 	return (workDir != "" && filepath.Clean(workDir) == filepath.Clean(stackDir)) ||
-		(project != "" && project == composeProjectName(stackDir))
+		(project != "" && project == name)
 }

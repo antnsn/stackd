@@ -27,18 +27,20 @@ func TestSelfIDFromMountinfo(t *testing.T) {
 func TestLabelsMatchStack(t *testing.T) {
 	const wd, pr = "com.docker.compose.project.working_dir", "com.docker.compose.project"
 	tests := []struct {
-		name   string
-		labels map[string]string
-		want   bool
+		name     string
+		labels   map[string]string
+		declared string
+		want     bool
 	}{
-		{"custom project name, same dir", map[string]string{wd: "/r/stacks/stackd", pr: "infra"}, true},
-		{"started elsewhere, same project", map[string]string{wd: "/home/me/stackd", pr: "stackd"}, true},
-		{"unrelated", map[string]string{wd: "/r/stacks/plex", pr: "plex"}, false},
-		{"not compose", nil, false},
+		{"custom project name, same dir", map[string]string{wd: "/r/stacks/stackd", pr: "infra"}, "", true},
+		{"custom name, started elsewhere", map[string]string{wd: "/home/me/infra", pr: "infra"}, "infra", true},
+		{"started elsewhere, same project", map[string]string{wd: "/home/me/stackd", pr: "stackd"}, "", true},
+		{"unrelated", map[string]string{wd: "/r/stacks/plex", pr: "plex"}, "", false},
+		{"not compose", nil, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := labelsMatchStack(tt.labels, "/r/stacks/stackd"); got != tt.want {
+			if got := labelsMatchStack(tt.labels, "/r/stacks/stackd", tt.declared); got != tt.want {
 				t.Fatalf("got %v want %v", got, tt.want)
 			}
 		})
