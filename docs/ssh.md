@@ -52,7 +52,7 @@ To use the key for a repository:
 
 stackd trusts a git host the first time it connects and stores the host key in `<CLONE_DIR>/.ssh/known_hosts`. If the key changes later, the connection is refused. This applies to every host (GitHub, GitLab, self-hosted Gitea, …), and you do not need to add keys in advance.
 
-Set `SSH_KNOWN_HOSTS_DIR` to keep the file somewhere else. The file is lost with the container unless the directory is mounted, and the host is then trusted anew.
+Set `SSH_KNOWN_HOSTS_DIR` to use another directory. stackd also writes decrypted SSH keys there while a sync is running, so it must be writable and private to stackd. `known_hosts` is lost with the container unless the directory is mounted, and the host is then trusted anew.
 
 ---
 

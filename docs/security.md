@@ -10,6 +10,8 @@ The API always requires a bearer token. If you do not set one, stackd generates 
 docker exec stackd cat /var/lib/stackd/repos/dashboard_token
 ```
 
+The file is only written once. It is lost if the container is recreated and `CLONE_DIR` is not mounted, while the token itself stays in the database. If you no longer have the token, set `DASHBOARD_TOKEN` as shown below; it takes precedence.
+
 To choose the token yourself:
 
 **Option 1 — environment variable** (takes precedence, requires restart to change):

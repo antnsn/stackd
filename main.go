@@ -843,7 +843,7 @@ func main() {
 		os.Exit(1)
 	}
 	// Pass system info to server.
-	dbPath := strings.TrimPrefix(dbURL, "sqlite://")
+	dbPath := strings.TrimPrefix(db.RedactURL(dbURL), "sqlite://")
 	srv.SetSystemInfo(Version, cloneDir, dbPath)
 
 	// Wire per-stack apply: pull the repo (under the same per-repo lock used by

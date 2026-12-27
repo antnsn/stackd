@@ -19,7 +19,7 @@ stackd runs as a single Go binary inside a Docker container. At startup it initi
 
 1. **Logging initialised** — format (`json`/`text`) and level (`debug`/`info`/`warn`/`error`) applied from env vars
 2. **Database opened** — SQLite file or PostgreSQL connection; schema migrations applied automatically
-3. **Crypto key derived** — `SECRET_KEY` is stretched into a 32-byte AES key used for encrypting stored secrets
+3. **Crypto key derived** — a 32-byte AES key for encrypting stored secrets is derived from `SECRET_KEY` with HKDF. This does not strengthen a weak key, so use a random value
 4. **SSH setup** — a private directory for `known_hosts` and temporary key files is created (`<CLONE_DIR>/.ssh`)
 5. **State store initialised** — empty in-memory `sync.RWMutex`-protected store created; Infisical state loaded from DB
 6. **Docker client connected** — connects to `/var/run/docker.sock`; stackd can still run (degraded) if Docker is unavailable

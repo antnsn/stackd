@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -125,6 +126,24 @@ func Open(dbURL string) (*sql.DB, error) {
 		}
 	}
 
-	slog.Info("database ready", "driver", driverName, "url", dbURL)
+	slog.Info("database ready", "driver", driverName, "url", RedactURL(dbURL))
 	return db, nil
+}
+
+// RedactURL returns dbURL in a form that is safe to log or display. Everything
+// except scheme, user, host and database name is dropped, because PostgreSQL
+// also accepts credentials as query parameters. SQLite URLs are returned as is.
+func RedactURL(dbURL string) string {
+	if strings.HasPrefix(dbURL, "sqlite://") {
+		return dbURL
+	}
+	u, err := url.Parse(dbURL)
+	if err != nil || u.Host == "" {
+		return "[redacted]"
+	}
+	safe := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
+	if name := u.User.Username(); name != "" {
+		safe.User = url.User(name)
+	}
+	return safe.String()
 }
