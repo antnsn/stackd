@@ -567,6 +567,17 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 	// so there is no unbounded per-repo DB query in the sync path.
 	syncInterval := effectiveInterval(repo, defaultInterval)
 
+	// A per-stack apply can hold the lock for minutes. Scheduled syncs share one
+	// loop across repos, so skip a busy repo and retry it on the next tick.
+	mu := repoLock(repoName)
+	if manual {
+		mu.Lock()
+	} else if !mu.TryLock() {
+		slog.Debug("skipping sync (repo busy)", "repo", repoName)
+		return
+	}
+	defer mu.Unlock()
+
 	if store != nil {
 		existing, ok := store.GetRepo(repoName)
 		if !ok {
@@ -589,10 +600,6 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 		recordSyncFailure(repoName, syncInterval)
 		metrics.RecordSync(repoName, "error", time.Since(start))
 	}
-
-	mu := repoLock(repoName)
-	mu.Lock()
-	defer mu.Unlock()
 
 	// Use the state store's last known SHA (not git on disk) so that after a
 	// restart the in-memory state is empty and stacks always get re-applied.
@@ -882,9 +889,14 @@ func main() {
 		newSHA, shaErr := headSHA(ctx, repoDir)
 		if shaErr != nil {
 			slog.Error("applyStack: resolve HEAD failed", "repo", repoName, "err", shaErr)
-			plan.diffFailed = true
 		} else {
-			plan = planStack(ctx, repoDir, st.StackDir, prevSHA, newSHA)
+			// Prefer the last full sync: applying another stack may already have
+			// moved the clone past changes this stack has not seen.
+			fromSHA := prevSHA
+			if rs, ok := store.GetRepo(repoName); ok && rs.LastSHA != "" {
+				fromSHA = rs.LastSHA
+			}
+			plan = planStack(ctx, repoDir, st.StackDir, fromSHA, newSHA)
 			slog.Info("applying single stack", "repo", repoName, "stack", stackName, "from", prevSHA, "to", newSHA)
 		}
 		applyPlan(ctx, plan, repoDir, newSHA, repoName, store, dockerHolder, infCfg, activityBus)

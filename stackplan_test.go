@@ -22,6 +22,8 @@ func TestNeedsRecreate(t *testing.T) {
 		{"nothing changed", nil, false},
 		{"compose file only", []string{"stacks/app/compose.yaml"}, false},
 		{"override and infisical", []string{"stacks/app/docker-compose.override.yml", "stacks/app/infisical.toml"}, false},
+		{"env and docs", []string{"stacks/app/.env", "stacks/app/README.md"}, false},
+		{"readme in subdirectory", []string{"stacks/app/www/README.md"}, true},
 		{"mounted config", []string{"stacks/app/config.yaml"}, true},
 		{"compose and mounted config", []string{"stacks/app/compose.yaml", "stacks/app/config.yaml"}, true},
 		{"compose filename in subdirectory", []string{"stacks/app/conf/compose.yaml"}, true},
@@ -175,15 +177,35 @@ func TestRunStacksSyncRetriesRecreateAfterFailure(t *testing.T) {
 	a := f.commit(map[string]string{"stacks/app/compose.yaml": "1", "stacks/app/config.yaml": "1"})
 	b := f.commit(map[string]string{"stacks/app/config.yaml": "2"})
 
-	// No recorded commit yet (upgrade with an existing clone): falls back to a.
+	c := f.commit(map[string]string{"stacks/app/config.yaml": "1"}) // reverts b
+
 	if err := os.WriteFile(f.failFile, nil, 0644); err != nil {
 		t.Fatal(err)
 	}
-	f.expect(a, b, appRecreate)
+	f.expect(a, b, appRecreate) // no recorded commit yet: falls back to a
 
 	if err := os.Remove(f.failFile); err != nil {
 		t.Fatal(err)
 	}
-	f.expect(b, b, appRecreate) // still pending despite from == to
-	f.expect(b, b, appUp)
+	// Net diff a..c is empty, but the failed apply may have started b's config.
+	f.expect(b, c, appRecreate)
+	f.expect(c, c, appUp)
+}
+
+func TestRunStacksSyncRecreatesWhenBaselineIsMissing(t *testing.T) {
+	f := newSyncFixture(t)
+	a := f.commit(map[string]string{"stacks/app/compose.yaml": "1"})
+	f.expect(strings.Repeat("1", 40), a, appRecreate)
+	f.expect(a, a, appUp)
+}
+
+func TestRunStacksSyncSymlinkedStacksDir(t *testing.T) {
+	f := newSyncFixture(t)
+	if err := os.Symlink(filepath.Join("hosts", "a"), filepath.Join(f.repo, "stacks")); err != nil {
+		t.Skipf("symlinks not available: %v", err)
+	}
+	a := f.commit(map[string]string{"hosts/a/app/compose.yaml": "1", "hosts/a/app/config.yaml": "1"})
+	b := f.commit(map[string]string{"hosts/a/app/config.yaml": "2"})
+	f.expect("", a, appUp)
+	f.expect(a, b, appRecreate)
 }

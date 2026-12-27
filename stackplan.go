@@ -7,6 +7,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"stackd/internal/compose"
@@ -17,14 +19,18 @@ import (
 
 const gitQueryTimeout = 10 * time.Second
 
-// composeHandledFiles are files whose changes `docker compose up -d` already
-// detects by itself, so they never require --force-recreate.
-var composeHandledFiles = func() map[string]bool {
-	m := map[string]bool{"infisical.toml": true}
+// ignoredFiles never require --force-recreate: `docker compose up -d` already
+// detects changes to the first group by itself, and the rest is documentation
+// and repo metadata.
+var ignoredFiles = func() map[string]bool {
+	m := map[string]bool{
+		"infisical.toml": true, ".env": true,
+		"README.md": true, "LICENSE": true, ".gitignore": true, ".gitattributes": true,
+	}
 	for _, name := range compose.Candidates {
 		ext := path.Ext(name)
 		m[name] = true
-		m[name[:len(name)-len(ext)]+".override"+ext] = true
+		m[strings.TrimSuffix(name, ext)+".override"+ext] = true
 	}
 	return m
 }()
@@ -33,23 +39,42 @@ var composeHandledFiles = func() map[string]bool {
 type stackPlan struct {
 	name     string
 	dir      string   // absolute stack directory
-	rel      string   // slash-separated path relative to the repo root
+	rel      string   // slash-separated path relative to the repo root; "" if not tracked in the repo
 	changed  []string // files changed since the last successful apply, relative to the repo root
-	recreate bool     // a changed file is invisible to compose, so containers must be recreated
-	// diffFailed is set when the changes could not be determined. The recorded
-	// commit is then left alone so the next sync compares from it again.
-	diffFailed bool
+	recreate bool     // containers must be recreated even if compose sees no change
 }
 
 // needsRecreate reports whether any changed file is one compose would not
 // notice (e.g. a bind-mounted config file).
 func needsRecreate(changed []string, stackRel string) bool {
 	for _, f := range changed {
-		if path.Dir(f) != stackRel || !composeHandledFiles[path.Base(f)] {
+		if path.Dir(f) != stackRel || !ignoredFiles[path.Base(f)] {
 			return true
 		}
 	}
 	return false
+}
+
+// repoRelPath returns dir relative to repoDir with symlinks resolved, because
+// git tracks files under their real path. It returns "" for a dir outside the repo.
+func repoRelPath(repoDir, dir string) (string, error) {
+	realRepo, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		return "", err
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(realRepo, realDir)
+	if err != nil {
+		return "", err
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", nil
+	}
+	return rel, nil
 }
 
 // planStack compares headSHA with the commit the stack was last successfully
@@ -57,53 +82,100 @@ func needsRecreate(changed []string, stackRel string) bool {
 // empty too (fresh clone), the changes are unknown and no recreate is forced.
 func planStack(ctx context.Context, repoDir, stackDir, fallbackSHA, headSHA string) stackPlan {
 	plan := stackPlan{name: filepath.Base(stackDir), dir: stackDir}
-	rel, err := filepath.Rel(repoDir, stackDir)
-	if err != nil {
-		slog.Warn("cannot determine stack changes", "stack", plan.name, "err", err)
-		plan.diffFailed = true
+	rel, err := repoRelPath(repoDir, stackDir)
+	if err != nil || rel == "" {
+		slog.Warn("stack is not inside the repo, config changes will not be detected", "stack", plan.name, "err", err)
 		return plan
 	}
-	plan.rel = filepath.ToSlash(rel)
+	plan.rel = rel
 
 	ctx, cancel := context.WithTimeout(ctx, gitQueryTimeout)
 	defer cancel()
 
-	base, err := git.AppliedSHA(ctx, repoDir, plan.rel)
-	if err == nil && base == "" && fallbackSHA != "" {
-		base = fallbackSHA
-		// Record the baseline before applying: if the apply fails, the next
-		// sync must still compare from here, not from the commit that failed.
-		err = git.SetAppliedSHA(ctx, repoDir, plan.rel, base)
-	}
-	if err == nil && base != "" && base != headSHA {
-		plan.changed, err = git.ChangedFiles(ctx, repoDir, base, headSHA, plan.rel)
-	}
+	plan.changed, err = changedSinceApply(ctx, repoDir, rel, fallbackSHA, headSHA)
 	if err != nil {
-		slog.Warn("cannot determine stack changes", "stack", plan.name, "err", err)
-		plan.diffFailed = true
+		// Something may have changed but we cannot tell what (e.g. the old
+		// commit was force-pushed away). Stale config is worse than a restart.
+		slog.Warn("cannot determine stack changes, recreating", "stack", plan.name, "err", err)
+		plan.recreate = true
 		return plan
 	}
-	plan.recreate = needsRecreate(plan.changed, plan.rel)
+	pending, err := git.RecreatePending(ctx, repoDir, rel)
+	if err != nil {
+		slog.Warn("cannot read pending recreate", "stack", plan.name, "err", err)
+	}
+	plan.recreate = pending || needsRecreate(plan.changed, rel)
 	return plan
 }
 
+func changedSinceApply(ctx context.Context, repoDir, rel, fallbackSHA, headSHA string) ([]string, error) {
+	base, err := git.AppliedSHA(ctx, repoDir, rel)
+	if err != nil {
+		return nil, err
+	}
+	if base == "" {
+		base = fallbackSHA
+	}
+	if base == "" || base == headSHA {
+		return nil, nil
+	}
+	return git.ChangedFiles(ctx, repoDir, base, headSHA, rel)
+}
+
+// managesSelf reports whether stackd's own container belongs to the stack.
+// Recreating it would kill the compose process before the replacement starts.
+// It relies on Docker's default of using the short container ID as hostname.
+func managesSelf(ctx context.Context, holder *docker.ClientHolder, stackDir string) bool {
+	client := holder.Get()
+	host, err := os.Hostname()
+	if client == nil || err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	containers, err := client.ListStackContainerDetails(ctx, stackDir)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(containers, func(c docker.ContainerDetail) bool { return c.ID == host })
+}
+
 // applyPlan applies a planned stack and, on success, records headSHA as its
-// last applied commit.
+// last applied commit. A forced recreate is marked as pending until it
+// succeeds, so a half-finished one is redone even if the change is reverted.
 func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) {
+	if plan.recreate && managesSelf(ctx, holder, plan.dir) {
+		slog.Warn("not recreating the stack stackd itself runs in, recreate it manually to pick up changed files", "repo", repoName, "stack", plan.name)
+		plan.recreate = false
+	}
 	if len(plan.changed) > 0 {
 		slog.Info("stack has changes", "repo", repoName, "stack", plan.name, "sha", headSHA, "files", plan.changed, "forceRecreate", plan.recreate)
+	}
+	track := plan.rel != "" && headSHA != ""
+	record := func(what string, fn func(context.Context) error) {
+		refCtx, cancel := context.WithTimeout(ctx, gitQueryTimeout)
+		defer cancel()
+		if err := fn(refCtx); err != nil {
+			slog.Warn("failed to record "+what, "repo", repoName, "stack", plan.name, "err", err)
+		}
+	}
+	if track && plan.recreate {
+		record("pending recreate", func(c context.Context) error {
+			return git.SetRecreatePending(c, repoDir, plan.rel, headSHA)
+		})
 	}
 	if err := applyStack(ctx, plan.dir, plan.name, repoName, store, holder, infisicalCfg, bus, plan.recreate); err != nil {
 		return // already logged and recorded by applyStack
 	}
-	if plan.diffFailed || headSHA == "" {
+	if !track {
 		return
 	}
-	refCtx, cancel := context.WithTimeout(ctx, gitQueryTimeout)
-	defer cancel()
-	if err := git.SetAppliedSHA(refCtx, repoDir, plan.rel, headSHA); err != nil {
-		slog.Warn("failed to record applied commit", "repo", repoName, "stack", plan.name, "err", err)
-	}
+	record("applied commit", func(c context.Context) error {
+		if err := git.SetAppliedSHA(c, repoDir, plan.rel, headSHA); err != nil {
+			return err
+		}
+		return git.ClearRecreatePending(c, repoDir, plan.rel)
+	})
 }
 
 // discoverStacks returns the directories under stacksDir that contain a
