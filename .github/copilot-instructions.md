@@ -16,10 +16,11 @@ health, and real-time logs. Target audience: home lab operators and small DevOps
 | Layer | Technology |
 |---|---|
 | Backend | Go 1.25, single binary |
-| Module | `simpleGithubSync` (go.mod) |
+| Module | `stackd` (go.mod) |
 | Frontend | Preact + Vite (embedded in binary via `embed.FS`) |
+| Database | SQLite (default) or PostgreSQL, migrations in `internal/db/migrations/` |
 | Secrets | Infisical CLI (optional, per-stack or global) |
-| Container runtime | Docker API (`github.com/docker/docker`) |
+| Container runtime | Docker API (`github.com/moby/moby/client`) |
 | CI/CD | GitHub Actions → GHCR image (`ghcr.io/<owner>/stackd`) |
 | Runtime image | Alpine Linux (multi-stage Dockerfile) |
 
@@ -27,20 +28,25 @@ health, and real-time logs. Target audience: home lab operators and small DevOps
 
 ```
 stackd/
-├── main.go                    # All application logic (sync, git, Infisical, startup)
+├── main.go                    # Startup, sync loop, compose/Infisical commands
 ├── internal/
-│   ├── state/state.go         # Thread-safe in-memory state store
-│   ├── docker/client.go       # Docker API wrapper (container inspect, log stream)
-│   ├── server/server.go       # HTTP server (dashboard + REST API + SSE logs)
+│   ├── compose/               # Compose filename candidates
+│   ├── crypto/                # Encryption of stored secrets
+│   ├── db/                    # Repos, SSH keys, settings + migrations
+│   ├── docker/                # Docker API wrapper (inspect, logs, exec)
+│   ├── execpg/                # Subprocesses killed as a whole process group
+│   ├── git/                   # Clone, fetch, reset and input validation
+│   ├── metrics/               # Prometheus exposition
+│   ├── server/                # Dashboard, REST API, SSE, WebSocket shell
+│   ├── state/                 # Thread-safe in-memory state + activity bus
 │   └── ui/                    # Preact frontend (built → embedded in binary)
-│       └── src/components/
-│           ├── AppGrid.jsx    # Container grid
-│           └── AppDetail.jsx  # Log streaming detail panel
+│       └── src/components/    # AppDetail, LoginGate, RepoCardsView, Settings
+├── docs/                      # User documentation
 ├── dockerfile                 # 3-stage: node → go → alpine
 └── .github/
     ├── copilot-instructions.md  ← you are here
-    ├── agents/                  # Specialized delivery agents
-    └── workflows/docker-publish.yml
+    ├── agents/                  # Delivery agents (private submodule)
+    └── workflows/               # ci.yml, docker-publish.yml
 ```
 
 ## Coding Conventions
@@ -86,47 +92,19 @@ Rules:
 
 ```
 main()
-  └─ setupSSH()                         # Write ssh config to /tmp/stackd-ssh
-  └─ New Store / New Docker Client
-  └─ runStacksSync()                    # Startup: discover & apply all stacks
+  └─ Open DB, derive crypto key, create <CLONE_DIR>/.ssh
+  └─ New Store / New Docker client
+  └─ syncRepoFromDB() for each enabled repo   # Startup: clone/fetch and apply all stacks
   └─ Start HTTP server (goroutine)
   └─ Main loop (ticker + syncTrigger channel):
-       └─ syncRepo(name, cfg)           # fetch → compare SHA → pull → runStacksSync
-            └─ applyStack(cfg, stackDir) # docker compose up -d (or infisical run …)
-       └─ refreshContainers()           # Update container state in Store
+       └─ syncRepoFromDB()                    # fetch + reset → compare SHA → runStacksSync
+            └─ applyStack()                   # docker compose up -d (or infisical run …)
+       └─ refreshContainers()                 # Update container state in Store
 ```
 
-## Environment Variables (Configuration)
+## Configuration
 
-| Variable | Default | Description |
-|---|---|---|
-| `REPOS_DIR` | `/repos` | Parent directory of mounted Git repos |
-| `STACKS_DIR_<REPO>` | (required) | Path to compose stacks for each repo |
-| `SYNC_INTERVAL_SECONDS` | `60` | Polling interval |
-| `PULL_ONLY` | `false` | Disable git push back to origin |
-| `GIT_USER_NAME` | `githubSync` | Git commit author name |
-| `GIT_USER_EMAIL` | `githubsync@localhost` | Git commit author email |
-| `DASHBOARD_ENABLED` | `true` | Enable web dashboard |
-| `DASHBOARD_PORT` | `8080` | HTTP listen port |
-| `INFISICAL_TOKEN` | `` | Global Infisical machine token |
-| `INFISICAL_ENV` | `prod` | Global Infisical environment |
-| `INFISICAL_URL` | `` | Self-hosted Infisical instance URL |
-| `DEV_SEED` | `false` | Seed dashboard with mock data (dev only) |
-
-Per-repo branch and remote configuration will be added — see `agents/config-refactor.agent.md`.
-
-## Known Issues & Technical Debt
-
-1. **Branch hardcoded to `main`** — `git pull origin main` / `git push origin main` in `main.go:363,429`. CI workflow targets `master`. Mismatch will cause sync failures on non-`main` repos.
-2. **`goto` statements** — `main.go:173` and `main.go:553`. Refactor to structured control flow.
-3. **No tests** — Zero coverage. All new code must be tested.
-4. **No authentication on dashboard** — Anyone with network access can trigger syncs and read logs.
-5. **No graceful shutdown** — No SIGTERM handler; kill -9 only way to stop; can corrupt in-flight git operations.
-6. **Unused OpenTelemetry** — `go.opentelemetry.io/*` imported transitively but never used. Bloats image.
-7. **No structured logging** — Using `log.Printf`. Must migrate to `log/slog`.
-8. **No health endpoints** — No `/healthz` or `/readyz`. Kubernetes / container orchestrators cannot probe liveness.
-9. **No retry / backoff** — Failed syncs immediately retry on next tick. Cascading failure risk.
-10. **Context timeouts missing** — Long-running git and docker operations can hang indefinitely.
+Repositories, SSH keys and Infisical credentials are stored in the database and managed in the Settings UI. Environment variables only cover runtime behaviour; see `docs/configuration.md`.
 
 ## Delivery Agents
 

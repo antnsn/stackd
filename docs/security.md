@@ -4,7 +4,15 @@
 
 ## Dashboard Authentication
 
-By default, the dashboard API is open. Protect it with a bearer token in one of two ways:
+The API always requires a bearer token. If you do not set one, stackd generates a random token on first start and writes it to `<CLONE_DIR>/dashboard_token` (default `/var/lib/stackd/repos/dashboard_token`):
+
+```sh
+docker exec stackd cat /var/lib/stackd/repos/dashboard_token
+```
+
+The file is only written once. It is lost if the container is recreated and `CLONE_DIR` is not mounted, while the token itself stays in the database. If you no longer have the token, set `DASHBOARD_TOKEN` as shown below; it takes precedence.
+
+To choose the token yourself:
 
 **Option 1 — environment variable** (takes precedence, requires restart to change):
 
@@ -13,7 +21,7 @@ environment:
   - DASHBOARD_TOKEN=your-secret-token
 ```
 
-**Option 2 — Settings UI** (no restart needed, stored encrypted in the database):
+**Option 2 — Settings UI** (no restart needed, stored **unencrypted** in the database):
 
 Open the dashboard → **Settings → General** → set **Dashboard Token** → Save.
 
@@ -23,7 +31,7 @@ The dashboard UI sends the token automatically. When calling the API directly, i
 curl -H "Authorization: Bearer your-secret-token" http://localhost:8080/api/status
 ```
 
-For WebSocket connections (web shell), pass the token as a `?token=` query parameter — the browser WebSocket API cannot send custom headers.
+For WebSocket connections (web shell) and event streams (logs, activity), pass the token as a `?token=` query parameter, since browsers cannot send custom headers for them.
 
 If the token is missing or incorrect, the server returns `401 Unauthorized` with a `WWW-Authenticate: Bearer realm="stackd"` header.
 
@@ -70,17 +78,19 @@ stackd adds the following headers to every HTTP response:
 
 ---
 
-## Secrets Masking in Logs
+## Secrets Masking
 
-Environment variable values whose names contain `TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `PASS`, or `CREDENTIAL` are automatically replaced with `[redacted]` in all structured log output. Infisical tokens, dashboard tokens, and SSH key material are never logged in plaintext.
+Environment variable values whose names contain `TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `PASS`, or `CREDENTIAL` are replaced with `[redacted]` in the container details shown in the dashboard and API. Credentials embedded in git URLs are removed from logs and error messages.
+
+Output from `docker compose` and from containers is **not** masked. If a tool prints a secret, it appears in the logs.
 
 ---
 
 ## Production Hardening
 
-### Always Set DASHBOARD_TOKEN
+### Use a Strong DASHBOARD_TOKEN
 
-Without a token, anyone who can reach the dashboard port can trigger syncs and read your stack state. Generate a strong token:
+Anyone with the token can trigger syncs and open a shell in your containers. If you set it yourself, generate it:
 
 ```sh
 openssl rand -hex 32
@@ -129,6 +139,3 @@ The Docker socket (`/var/run/docker.sock`) grants root-equivalent access to the 
 ### Keep SECRET_KEY Safe
 
 `SECRET_KEY` encrypts all sensitive values in the database (SSH private keys, tokens). Back it up separately from the database. If lost, stored secrets are permanently unrecoverable — you would need to re-enter all SSH keys and tokens.
-```
-
----

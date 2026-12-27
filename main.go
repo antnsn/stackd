@@ -263,17 +263,6 @@ func resetBackoff(repoName string) {
 	b.suspended = false
 }
 
-// redactSecretEnv returns "[redacted]" if the env var name looks sensitive.
-func redactSecretEnv(key, value string) string {
-	upper := strings.ToUpper(key)
-	for _, s := range []string{"TOKEN", "SECRET", "KEY", "PASSWORD", "PASS", "CREDENTIAL"} {
-		if strings.Contains(upper, s) {
-			return "[redacted]"
-		}
-	}
-	return value
-}
-
 // ansiEscape strips ANSI colour/control escape sequences from s.
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[mGKHF]`)
 
@@ -854,7 +843,7 @@ func main() {
 		os.Exit(1)
 	}
 	// Pass system info to server.
-	dbPath := strings.TrimPrefix(dbURL, "sqlite://")
+	dbPath := strings.TrimPrefix(db.RedactURL(dbURL), "sqlite://")
 	srv.SetSystemInfo(Version, cloneDir, dbPath)
 
 	// Wire per-stack apply: pull the repo (under the same per-repo lock used by

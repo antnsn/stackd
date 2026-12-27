@@ -87,6 +87,3 @@ stackd_last_sync_timestamp{repo="homelab"} 1717499950
 ```
 
 See [Observability](observability.md) for the full metrics reference.
-```
-
----

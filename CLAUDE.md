@@ -85,12 +85,12 @@ stackd is a single-binary GitOps daemon for Docker Compose stacks.
 
 ```
 main()
-  └─ setupSSH()                          # Write ssh config to /tmp/stackd-ssh
+  └─ Open DB, create <CLONE_DIR>/.ssh    # known_hosts + temporary key files
   └─ New Store / New Docker Client
   └─ runStacksSync()                     # Startup: discover & apply all stacks
   └─ Start HTTP server (goroutine)       # Dashboard + REST API + SSE logs
   └─ Main loop (ticker + syncTrigger):
-       └─ syncRepo()                     # fetch → compare SHA → pull → runStacksSync
+       └─ syncRepoFromDB()               # fetch + reset → compare SHA → runStacksSync
             └─ applyStack()              # docker compose up -d (or infisical run …)
        └─ refreshContainers()            # Update container state in Store
 ```

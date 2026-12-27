@@ -173,8 +173,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .detail-panel             { animation: none; }
   .sync-btn--spinning       { animation: none; opacity: 0.65; }
-  .repo-status-dot--syncing { animation: none; }
-  .stack-badge--applying    { animation: none; }
   .stack-card               { animation: none !important; }
   .tab-panel                { animation: none; }
   .log-line                 { animation: none; }
@@ -184,5 +182,4 @@ body {
   .compose-chevron          { transition: none; }
   .status-dot               { transition: none; }
   .health-banner            { animation: none; }
-  .sync-feedback            { animation: none; }
 }

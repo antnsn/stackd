@@ -11,7 +11,7 @@ stackd integrates with [Infisical](https://infisical.com) to inject secrets as e
 For each stack apply, stackd checks in this order:
 
 1. **Per-stack `infisical.toml`** — if an `infisical.toml` exists in the stack directory, it is used via `infisical run --config=<path> -- docker compose up -d`
-2. **Global token** — if no `infisical.toml` is found but a global token is configured in Settings, it is used via `infisical run --token=<TOKEN> --env=<ENV> -- docker compose up -d`
+2. **Global token** — if no `infisical.toml` is found but a global token is configured in Settings, it is used via `infisical run --env=<ENV> -- docker compose up -d`, with the token in the `INFISICAL_TOKEN` environment variable so it does not show up in the process list
 3. **No credentials** — plain `docker compose up -d` with no secrets injection
 
 The dashboard shows which mode each stack is using: stacks with active Infisical injection display a **🔑 key icon** on their card and a **Secrets row** in the detail panel showing `global` or `per-stack`.
@@ -108,8 +108,8 @@ In Settings, set the **Infisical URL** field to point at your own instance (e.g.
 
 ## Secrets Masking in Logs
 
-stackd redacts sensitive values before writing to structured logs. Any env var whose name contains the following substrings (case-insensitive) is replaced with `[redacted]`:
+In the container details shown in the dashboard and API, env vars whose name contains one of these substrings (case-insensitive) are replaced with `[redacted]`:
 
 `TOKEN` · `SECRET` · `KEY` · `PASSWORD` · `PASS` · `CREDENTIAL`
 
-This means `POSTGRES_PASSWORD`, Infisical tokens, and SSH key values will never appear in plaintext log output.
+Output from `docker compose` and from containers is not masked, so a tool that prints a secret will expose it in the logs.

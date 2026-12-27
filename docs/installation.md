@@ -105,6 +105,3 @@ image: ghcr.io/antnsn/stackd:v1.2.3
 ```
 
 Available tags are listed at [ghcr.io/antnsn/stackd](https://github.com/antnsn/stackd/pkgs/container/stackd).
-```
-
----

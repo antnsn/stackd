@@ -79,6 +79,3 @@ Open `http://localhost:8080` and use the **Settings** page to add your first rep
 ## License
 
 AGPL-3.0 — see [LICENSE](LICENSE). For commercial licensing, see [COMMERCIAL.md](COMMERCIAL.md).
-```
-
----
