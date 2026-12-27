@@ -1,6 +1,9 @@
 package db
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRedactURL(t *testing.T) {
 	tests := []struct {
@@ -18,5 +21,12 @@ func TestRedactURL(t *testing.T) {
 				t.Fatalf("RedactURL(%q)=%q want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestOpenErrorHidesCredentials(t *testing.T) {
+	_, err := Open("host=db user=stackd password=s3cret")
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("err=%v", err)
 	}
 }

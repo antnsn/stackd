@@ -54,7 +54,7 @@ func Open(dbURL string) (*sql.DB, error) {
 
 	scheme, _, found := strings.Cut(dbURL, "://")
 	if !found {
-		return nil, fmt.Errorf("db.Open: invalid DB_URL %q (expected scheme://...)", dbURL)
+		return nil, fmt.Errorf("db.Open: invalid DB_URL %q (expected scheme://...)", RedactURL(dbURL))
 	}
 
 	switch scheme {
