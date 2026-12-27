@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"stackd/internal/compose"
@@ -24,8 +25,8 @@ const gitQueryTimeout = 10 * time.Second
 // and repo metadata.
 var ignoredFiles = func() map[string]bool {
 	m := map[string]bool{
-		"infisical.toml": true, ".env": true,
-		"README.md": true, "LICENSE": true, ".gitignore": true, ".gitattributes": true,
+		"infisical.toml": true,
+		"README.md":      true, "LICENSE": true, ".gitignore": true, ".gitattributes": true,
 	}
 	for _, name := range compose.Candidates {
 		ext := path.Ext(name)
@@ -122,31 +123,43 @@ func changedSinceApply(ctx context.Context, repoDir, rel, fallbackSHA, headSHA s
 	return git.ChangedFiles(ctx, repoDir, base, headSHA, rel)
 }
 
+// skippedSelfRecreate remembers stacks whose recreate was skipped because stackd
+// runs in them (key: stack dir), so the warning repeats until stackd is restarted.
+var skippedSelfRecreate sync.Map
+
 // managesSelf reports whether stackd's own container belongs to the stack.
 // Recreating it would kill the compose process before the replacement starts.
-// It relies on Docker's default of using the short container ID as hostname.
-func managesSelf(ctx context.Context, holder *docker.ClientHolder, stackDir string) bool {
+func managesSelf(ctx context.Context, holder *docker.ClientHolder, stackDir string) (bool, error) {
+	id := docker.SelfContainerID()
+	if id == "" {
+		return false, nil
+	}
 	client := holder.Get()
-	host, err := os.Hostname()
-	if client == nil || err != nil {
-		return false
+	if client == nil {
+		return false, errors.New("docker client unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	containers, err := client.ListStackContainerDetails(ctx, stackDir)
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(containers, func(c docker.ContainerDetail) bool { return c.ID == host })
+	return client.ContainerInStack(ctx, id, stackDir)
 }
 
 // applyPlan applies a planned stack and, on success, records headSHA as its
 // last applied commit. A forced recreate is marked as pending until it
 // succeeds, so a half-finished one is redone even if the change is reverted.
 func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) {
-	if plan.recreate && managesSelf(ctx, holder, plan.dir) {
-		slog.Warn("not recreating the stack stackd itself runs in, recreate it manually to pick up changed files", "repo", repoName, "stack", plan.name)
-		plan.recreate = false
+	postponed := false // recreate is needed but must wait for a later apply
+	if _, skipped := skippedSelfRecreate.Load(plan.dir); plan.recreate || skipped {
+		self, err := managesSelf(ctx, holder, plan.dir)
+		switch {
+		case err != nil:
+			slog.Warn("cannot tell whether stackd runs in this stack, postponing recreate", "repo", repoName, "stack", plan.name, "err", err)
+			postponed = plan.recreate
+			plan.recreate = false
+		case self:
+			slog.Warn("not recreating the stack stackd itself runs in, recreate it manually to pick up changed files", "repo", repoName, "stack", plan.name)
+			skippedSelfRecreate.Store(plan.dir, struct{}{})
+			plan.recreate = false
+		}
 	}
 	if len(plan.changed) > 0 {
 		slog.Info("stack has changes", "repo", repoName, "stack", plan.name, "sha", headSHA, "files", plan.changed, "forceRecreate", plan.recreate)
@@ -159,7 +172,7 @@ func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName s
 			slog.Warn("failed to record "+what, "repo", repoName, "stack", plan.name, "err", err)
 		}
 	}
-	if track && plan.recreate {
+	if track && (plan.recreate || postponed) {
 		record("pending recreate", func(c context.Context) error {
 			return git.SetRecreatePending(c, repoDir, plan.rel, headSHA)
 		})
@@ -173,6 +186,9 @@ func applyPlan(ctx context.Context, plan stackPlan, repoDir, headSHA, repoName s
 	record("applied commit", func(c context.Context) error {
 		if err := git.SetAppliedSHA(c, repoDir, plan.rel, headSHA); err != nil {
 			return err
+		}
+		if postponed {
+			return nil
 		}
 		return git.ClearRecreatePending(c, repoDir, plan.rel)
 	})

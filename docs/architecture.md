@@ -63,7 +63,7 @@ Per-stack apply requests (`POST /api/stacks/{repo}/{stack}/apply`) pull the repo
 
 ### Detecting changed config files
 
-`docker compose up -d` only recreates a container when its compose definition changes. If a commit touches just a mounted file such as `./config.yaml`, compose reports `Running` and the container keeps the old content. stackd therefore diffs each stack directory against the commit it was last successfully applied at, and adds `--force-recreate` when any other file changed. Changes to the compose files, `.env`, `infisical.toml`, `README.md`, `LICENSE` and git metadata at the top of the stack directory do not count. A recreate affects every container in that stack.
+`docker compose up -d` only recreates a container when its compose definition changes. If a commit touches just a mounted file such as `./config.yaml`, compose reports `Running` and the container keeps the old content. stackd therefore diffs each stack directory against the commit it was last successfully applied at, and adds `--force-recreate` when any other file changed. Changes to the compose files, `infisical.toml`, `README.md`, `LICENSE` and git metadata at the top of the stack directory do not count. A recreate affects every container in that stack.
 
 The last applied commit is stored per stack as a git ref (`refs/stackd/applied/…`) inside the clone. It survives restarts as long as `CLONE_DIR` is persisted, and does not move when an apply fails, so the recreate is retried the next time the stack is applied. After a fresh clone there is nothing to compare with, and a plain `up -d` is run. If the old commit is known but no longer available (force-push), the stack is recreated.
 

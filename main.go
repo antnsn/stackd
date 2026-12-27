@@ -558,8 +558,9 @@ func applyStack(ctx context.Context, stackPath, stackName, repoName string, stor
 
 // syncRepoFromDB brings the repo's clone up to date and applies stacks if the
 // SHA changed. It acquires the per-repo lock so concurrent syncs (scheduled,
-// manual, per-stack apply) are serialised.
-func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, cryptoKey []byte, sqlDB *sql.DB, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus, defaultInterval time.Duration, manual bool) {
+// manual, per-stack apply) are serialised. It returns false without syncing when
+// the repo is busy.
+func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, cryptoKey []byte, sqlDB *sql.DB, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus, defaultInterval time.Duration, manual bool) bool {
 	repoName := repo.Name
 	start := time.Now()
 
@@ -567,14 +568,12 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 	// so there is no unbounded per-repo DB query in the sync path.
 	syncInterval := effectiveInterval(repo, defaultInterval)
 
-	// A per-stack apply can hold the lock for minutes. Scheduled syncs share one
-	// loop across repos, so skip a busy repo and retry it on the next tick.
+	// A per-stack apply can hold the lock for minutes. All repos share one sync
+	// loop, so never wait for a busy repo here.
 	mu := repoLock(repoName)
-	if manual {
-		mu.Lock()
-	} else if !mu.TryLock() {
+	if !mu.TryLock() {
 		slog.Debug("skipping sync (repo busy)", "repo", repoName)
-		return
+		return false
 	}
 	defer mu.Unlock()
 
@@ -619,7 +618,7 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 			bus.Publish(state.ActivityEvent{Type: "error", Repo: repoName, Msg: repoName + " pull failed"})
 		}
 		recordError(fmt.Sprintf("git sync failed: %v", err))
-		return
+		return true
 	}
 
 	newSHA, shaErr := headSHA(ctx, destDir)
@@ -628,7 +627,7 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 			bus.Publish(state.ActivityEvent{Type: "error", Repo: repoName, Msg: repoName + " sync failed"})
 		}
 		recordError(fmt.Sprintf("resolve HEAD SHA: %v", shaErr))
-		return
+		return true
 	}
 
 	// A non-empty oldSHA that differs re-applies; an empty oldSHA (fresh start)
@@ -664,6 +663,7 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 	recordSyncSuccess(repoName)
 	markScheduled(repoName, syncInterval)
 	metrics.RecordSync(repoName, "success", time.Since(start))
+	return true
 }
 
 func loadInfisicalFromDB(ctx context.Context, sqlDB *sql.DB, cryptoKey []byte) InfisicalConfig {
@@ -786,6 +786,7 @@ func main() {
 		os.Exit(1)
 	}
 	sshTempDir = sshDir
+	removeStaleKeys(sshTempDir)
 
 	// --- State store ---
 	store := state.New()
@@ -981,10 +982,41 @@ func main() {
 				}
 				slog.Info("manual sync triggered", "repo", repo.Name)
 				resetBackoff(repo.Name)
-				syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, trigInfCfg, activityBus, defaultInterval, true)
+				if !syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, trigInfCfg, activityBus, defaultInterval, true) {
+					slog.Info("repo busy, manual sync will be retried", "repo", repo.Name)
+					go requeueSync(ctx, syncTrigger, repo.Name, 5*time.Second)
+				}
 			}
 			refreshContainers(ctx, store, dockerHolder)
 			ticker.Reset(baseTick)
+		}
+	}
+}
+
+// requeueSync puts a manual sync request back on the queue after delay.
+func requeueSync(ctx context.Context, trigger chan<- string, repoName string, delay time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(delay):
+	}
+	select {
+	case <-ctx.Done():
+	case trigger <- repoName:
+	}
+}
+
+// removeStaleKeys deletes decrypted SSH keys left behind when a previous process
+// was killed before its deferred cleanup ran.
+func removeStaleKeys(dir string) {
+	paths, err := filepath.Glob(filepath.Join(dir, "stackd-key-*"))
+	if err != nil {
+		slog.Warn("cannot look for stale SSH keys", "dir", dir, "err", err)
+		return
+	}
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil {
+			slog.Warn("cannot remove stale SSH key", "path", p, "err", err)
 		}
 	}
 }

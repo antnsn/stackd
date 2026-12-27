@@ -81,10 +81,15 @@ If you change `CLONE_DIR`, use the new path on both sides of the mount.
 
 ### Moving an existing install to the bind mount
 
-1. Stop stackd: `docker compose stop stackd`
-2. Look in `/var/lib/stackd/repos` on the host. Docker may have created empty directories there for earlier relative mounts, and stackd cannot clone into a non-empty directory. Move any such `<repo>` directory out of the way.
-3. Replace the volume with the bind mount above and run `docker compose up -d stackd`. stackd clones the repositories again.
-4. Containers created before the move keep their old mounts, and compose reports them as `Running`. For each stack that uses relative mounts, remove its containers (`docker rm -f <container>`) and press **Apply** on the stack in the dashboard. Data in volumes is kept.
+> **Check for data first.** Relative mounts have been resolved on the host all along, so `/var/lib/stackd/repos` there may hold **real data** (e.g. a database behind `./data:/data`), not just empty directories. Do not delete anything there until you have checked.
+
+1. Stop stackd: `docker compose stop stackd`. Also stop the containers of every stack that uses relative mounts.
+2. If `/var/lib/stackd/repos/<repo>` exists on the host, move it aside, since stackd cannot clone into a non-empty directory:
+   `mv /var/lib/stackd/repos/<repo> /var/lib/stackd/<repo>.old`
+3. Remove the stopped containers of those stacks (`docker rm <container>`). Otherwise compose starts them again with their old mounts.
+4. If `<repo>.old` holds data, prevent stackd from starting those stacks on empty directories: clone the repository to `/var/lib/stackd/repos/<repo>` yourself as root, with the same URL and branch as in stackd, and copy each data directory to the same place in the clone with `cp -a`. Leave out the empty directories Docker created in place of config files.
+5. Replace the volume with the bind mount above and run `docker compose up -d stackd`. stackd clones what is missing and starts the stacks.
+6. Check that the stacks have their data before you delete `<repo>.old`.
 
 ---
 
