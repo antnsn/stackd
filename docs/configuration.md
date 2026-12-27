@@ -27,7 +27,7 @@ The env vars below control runtime behaviour: logging, database, network, and au
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `8080` | Port the dashboard and API listen on inside the container |
-| `CLONE_DIR` | `/var/lib/stackd/repos` | Directory where stackd clones and stores repository working copies inside the container. You do not need to mount this unless you want to inspect the cloned files. |
+| `CLONE_DIR` | `/var/lib/stackd/repos` | Directory where stackd clones and stores repository working copies. Bind-mount it with the same path on the host and in the container so relative mounts in stacks work — see [Installation](installation.md#why-the-clone-path-must-be-identical). |
 
 ### Authentication
 

@@ -16,7 +16,7 @@ Think of it as ArgoCD for Docker Compose, without the YAML sprawl.
 
 ## Features
 
-- **GitOps sync** — polls one or more Git repos and applies `docker compose up -d` on change
+- **GitOps sync** — polls one or more Git repos and applies `docker compose up -d` on change; containers are recreated when only their mounted config files changed
 - **Infisical integration** — wraps deploys with `infisical run` to inject secrets; no `.env` files in Git
 - **Live dashboard** — dark-mode UI with stack status, container health, and real-time log streaming
 - **Web shell** — browser-based terminal (docker exec PTY) for any running container via xterm.js
@@ -40,6 +40,7 @@ services:
       - PORT=8080
     volumes:
       - /path/to/stackd-data:/data
+      - /var/lib/stackd/repos:/var/lib/stackd/repos  # must be the same path on both sides
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "8080:8080"

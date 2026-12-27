@@ -32,9 +32,24 @@ JSON log entries include contextual fields depending on the operation:
 | `repo` | Repository name |
 | `stack` | Stack name |
 | `err` | Error message (present on warn/error) |
-| `sha` | Git commit SHA after a successful pull |
+| `sha` | Git commit SHA the entry refers to |
+| `from` / `to` | Commits a sync moved between (`from` is empty after a fresh clone) |
+| `changedStacks` | Stacks with changed files since they were last applied |
+| `forceRecreate` | On `repo synced`: stacks whose containers are recreated. On `stack has changes`: `true`/`false` |
+| `files` | Changed files in a stack |
 | `backoff` | Backoff duration (on sync failures) |
 | `failures` | Consecutive failure count |
+
+### What a Sync Did
+
+When a repo has moved to a new commit (or stackd has just started), a sync logs the commits and the affected stacks, then the files per changed stack:
+
+```json
+{"level":"INFO","msg":"repo synced","repo":"dockers","from":"a3f9c12…","to":"b8e2d47…","stacks":12,"changedStacks":["litellm"],"forceRecreate":["litellm"]}
+{"level":"INFO","msg":"stack has changes","repo":"dockers","stack":"litellm","sha":"b8e2d47…","files":["stacks/litellm/config.yaml"],"forceRecreate":true}
+```
+
+A manual sync that finds nothing new logs `repo already up to date` with the current `sha`. Scheduled syncs log this at `debug` only.
 
 ### Viewing Logs
 

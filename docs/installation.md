@@ -23,6 +23,7 @@ services:
       - PORT=8080
     volumes:
       - /path/to/stackd-data:/data
+      - /var/lib/stackd/repos:/var/lib/stackd/repos  # must be the same path on both sides
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "8080:8080"
@@ -67,9 +68,23 @@ Repositories are configured through the Settings UI — not environment variable
 | Host Path | Container Path | Why |
 |---|---|---|
 | `/path/to/stackd-data` | `/data` | Persists `stackd.db` — contains all repos, SSH keys, and settings |
+| `/var/lib/stackd/repos` | `/var/lib/stackd/repos` | Git clones. Must be a bind mount with the **same path on both sides**, see below |
 | `/var/run/docker.sock` | `/var/run/docker.sock` | Docker socket so stackd can run `docker compose` |
 
-> **Tip:** The database volume is the only required persistent mount. stackd clones repositories internally into `CLONE_DIR` (default: `/var/lib/stackd/repos`) — you do not need to pre-clone or mount repo directories.
+You do not need to pre-clone anything; stackd clones repositories into `CLONE_DIR` (default: `/var/lib/stackd/repos`) itself.
+
+### Why the clone path must be identical
+
+`docker compose` runs inside the stackd container, but the Docker daemon resolves bind mounts on the **host**. A stack with `./config.yaml:/app/config.yaml` is turned into `/var/lib/stackd/repos/<repo>/<stacks dir>/<stack>/config.yaml`, and the daemon looks for that path on the host. With a named volume, or a different host path, the file is not there: Docker creates an empty directory in its place and the container never sees your config.
+
+If you change `CLONE_DIR`, use the new path on both sides of the mount.
+
+### Moving an existing install to the bind mount
+
+1. Stop stackd: `docker compose stop stackd`
+2. Look in `/var/lib/stackd/repos` on the host. Docker may have created empty directories there for earlier relative mounts, and stackd cannot clone into a non-empty directory. Move any such `<repo>` directory out of the way.
+3. Replace the volume with the bind mount above and run `docker compose up -d stackd`. stackd clones the repositories again.
+4. Containers created before the move keep their old mounts, and compose reports them as `Running`. For each stack that uses relative mounts, remove its containers (`docker rm -f <container>`) and press **Apply** on the stack in the dashboard. Data in volumes is kept.
 
 ---
 
@@ -78,8 +93,9 @@ Repositories are configured through the Settings UI — not environment variable
 1. **`SECRET_KEY` is set** — required; stackd exits immediately without it
 2. **`DB_URL` points into a mounted volume** — otherwise configuration is lost on container restart
 3. **Docker socket is mounted** — `docker compose` cannot run without it
-4. **Dashboard port is published** — add `ports: ["8080:8080"]`
-5. **At least one repository is configured** — use Settings → Repositories after first start
+4. **Clone directory is bind-mounted with the same path on both sides** — otherwise relative mounts in stacks do not work
+5. **Dashboard port is published** — add `ports: ["8080:8080"]`
+6. **At least one repository is configured** — use Settings → Repositories after first start
 
 ---
 

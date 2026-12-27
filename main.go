@@ -168,18 +168,25 @@ func setupGitAuth(ctx context.Context, repo db.RepoDB, cryptoKey []byte, sqlDB *
 }
 
 // gitSyncToDisk sets up auth and brings the repo's clone up to date (fetch+reset
-// or clone). It returns the destination directory. Callers MUST already hold the
+// or clone). It returns the destination directory and the commit that was checked
+// out before the sync ("" when there was no clone). Callers MUST already hold the
 // per-repo lock. Shared by scheduled syncs and the per-stack apply callback.
-func gitSyncToDisk(ctx context.Context, repo db.RepoDB, cloneDir string, cryptoKey []byte, sqlDB *sql.DB) (string, error) {
-	destDir, err := safeRepoPath(cloneDir, repo.Name)
+func gitSyncToDisk(ctx context.Context, repo db.RepoDB, cloneDir string, cryptoKey []byte, sqlDB *sql.DB) (destDir, prevSHA string, err error) {
+	destDir, err = safeRepoPath(cloneDir, repo.Name)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	opts, cleanup, err := setupGitAuth(ctx, repo, cryptoKey, sqlDB)
 	if err != nil {
-		return destDir, err
+		return destDir, "", err
 	}
 	defer cleanup()
+
+	if _, statErr := os.Stat(filepath.Join(destDir, ".git")); statErr == nil {
+		if prevSHA, err = headSHA(ctx, destDir); err != nil {
+			slog.Warn("cannot resolve commit before sync", "repo", repo.Name, "err", err)
+		}
+	}
 
 	remote := repo.Remote
 	if remote == "" {
@@ -188,9 +195,15 @@ func gitSyncToDisk(ctx context.Context, repo db.RepoDB, cloneDir string, cryptoK
 	syncCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	if err := git.SyncRepo(syncCtx, destDir, repo.URL, remote, repo.Branch, opts); err != nil {
-		return destDir, err
+		return destDir, prevSHA, err
 	}
-	return destDir, nil
+	return destDir, prevSHA, nil
+}
+
+func headSHA(ctx context.Context, repoDir string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitQueryTimeout)
+	defer cancel()
+	return git.HeadSHA(ctx, repoDir)
 }
 
 // InfisicalConfig holds Infisical credentials loaded from DB settings.
@@ -339,14 +352,18 @@ func infisicalMode(stackPath string, cfg InfisicalConfig) string {
 	return ""
 }
 
-func buildComposeCmd(ctx context.Context, stackPath, stackName string, cfg InfisicalConfig) *exec.Cmd {
+func buildComposeCmd(ctx context.Context, stackPath, stackName string, cfg InfisicalConfig, forceRecreate bool) *exec.Cmd {
+	composeArgs := []string{"compose", "up", "-d"}
+	if forceRecreate {
+		composeArgs = append(composeArgs, "--force-recreate")
+	}
 	tomlPath := filepath.Join(stackPath, "infisical.toml")
 	_, tomlErr := os.Stat(tomlPath)
 	hasToml := tomlErr == nil
 
 	if !hasToml && cfg.Token == "" {
 		slog.Info("applying stack", "stack", stackName, "infisical", false)
-		return execpg.CommandContext(ctx, "docker", "compose", "up", "-d")
+		return execpg.CommandContext(ctx, "docker", composeArgs...)
 	}
 
 	if hasToml {
@@ -354,7 +371,7 @@ func buildComposeCmd(ctx context.Context, stackPath, stackName string, cfg Infis
 		if cfg.URL != "" {
 			args = append(args, "--domain="+cfg.URL)
 		}
-		args = append(args, "--", "docker", "compose", "up", "-d")
+		args = append(append(args, "--", "docker"), composeArgs...)
 		slog.Info("stack using per-stack infisical.toml", "stack", stackName)
 		return execpg.CommandContext(ctx, "infisical", args...)
 	}
@@ -369,7 +386,7 @@ func buildComposeCmd(ctx context.Context, stackPath, stackName string, cfg Infis
 	if cfg.URL != "" {
 		args = append(args, "--domain="+cfg.URL)
 	}
-	args = append(args, "--", "docker", "compose", "up", "-d")
+	args = append(append(args, "--", "docker"), composeArgs...)
 	slog.Info("stack using global infisical token", "stack", stackName, "env", cfg.Env)
 	cmd := execpg.CommandContext(ctx, "infisical", args...)
 	cmd.Env = append(os.Environ(), "INFISICAL_TOKEN="+cfg.Token)
@@ -451,7 +468,7 @@ func latestStartedAt(containers []state.ContainerDetail) time.Time {
 	return latest
 }
 
-func applyStack(ctx context.Context, stackPath, stackName, repoName string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) {
+func applyStack(ctx context.Context, stackPath, stackName, repoName string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus, forceRecreate bool) error {
 	if bus != nil {
 		bus.Publish(state.ActivityEvent{Type: "applying", Repo: repoName, Stack: stackName, Msg: "Applying " + stackName})
 	}
@@ -467,7 +484,7 @@ func applyStack(ctx context.Context, stackPath, stackName, repoName string, stor
 
 	applyCtx, applyCancel := context.WithTimeout(ctx, 300*time.Second)
 	defer applyCancel()
-	cmd := buildComposeCmd(applyCtx, stackPath, stackName, infisicalCfg)
+	cmd := buildComposeCmd(applyCtx, stackPath, stackName, infisicalCfg, forceRecreate)
 	cmd.Dir = stackPath
 	output, err := cmd.CombinedOutput()
 	outputStr := string(output)
@@ -536,44 +553,13 @@ func applyStack(ctx context.Context, stackPath, stackName, repoName string, stor
 			bus.Publish(state.ActivityEvent{Type: "done", Repo: repoName, Stack: stackName, Msg: stackName + " ready"})
 		}
 	}
-}
-
-// runStacksSync discovers and applies all docker-compose stacks in stacksDir.
-func runStacksSync(ctx context.Context, stacksDir, repoName string, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus) {
-	if stacksDir == "" {
-		return
-	}
-	entries, err := os.ReadDir(stacksDir)
-	if err != nil {
-		slog.Error("failed to read stacks dir", "repo", repoName, "dir", stacksDir, "err", err)
-		return
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		stackName := entry.Name()
-		stackPath := filepath.Join(stacksDir, stackName)
-		composePath := ""
-		for _, candidate := range compose.Candidates {
-			p := filepath.Join(stackPath, candidate)
-			if _, err := os.Stat(p); err == nil {
-				composePath = p
-				break
-			}
-		}
-		if composePath == "" {
-			slog.Warn("no compose file found, skipping stack", "stack", stackName, "repo", repoName)
-			continue
-		}
-		applyStack(ctx, stackPath, stackName, repoName, store, holder, infisicalCfg, bus)
-	}
+	return err
 }
 
 // syncRepoFromDB brings the repo's clone up to date and applies stacks if the
 // SHA changed. It acquires the per-repo lock so concurrent syncs (scheduled,
 // manual, per-stack apply) are serialised.
-func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, cryptoKey []byte, sqlDB *sql.DB, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus, defaultInterval time.Duration) {
+func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, cryptoKey []byte, sqlDB *sql.DB, store *state.Store, holder *docker.ClientHolder, infisicalCfg InfisicalConfig, bus *state.ActivityBus, defaultInterval time.Duration, manual bool) {
 	repoName := repo.Name
 	start := time.Now()
 
@@ -620,7 +606,7 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 	if bus != nil {
 		bus.Publish(state.ActivityEvent{Type: "pulling", Repo: repoName, Msg: "Pulling " + repoName})
 	}
-	destDir, err := gitSyncToDisk(ctx, repo, cloneDir, cryptoKey, sqlDB)
+	destDir, prevSHA, err := gitSyncToDisk(ctx, repo, cloneDir, cryptoKey, sqlDB)
 	if err != nil {
 		if bus != nil {
 			bus.Publish(state.ActivityEvent{Type: "error", Repo: repoName, Msg: repoName + " pull failed"})
@@ -629,9 +615,7 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 		return
 	}
 
-	newSHACtx, newSHACancel := context.WithTimeout(ctx, 10*time.Second)
-	newSHA, shaErr := git.HeadSHA(newSHACtx, destDir)
-	newSHACancel()
+	newSHA, shaErr := headSHA(ctx, destDir)
 	if shaErr != nil {
 		if bus != nil {
 			bus.Publish(state.ActivityEvent{Type: "error", Repo: repoName, Msg: repoName + " sync failed"})
@@ -644,7 +628,19 @@ func syncRepoFromDB(ctx context.Context, repo db.RepoDB, cloneDir string, crypto
 	// always differs from a real SHA, so it is covered by newSHA != oldSHA.
 	if newSHA != oldSHA {
 		stacksDir := filepath.Join(destDir, repo.StacksDir)
-		runStacksSync(ctx, stacksDir, repoName, store, holder, infisicalCfg, bus)
+		// After a restart the last synced commit is only known from the clone.
+		fromSHA := oldSHA
+		if fromSHA == "" {
+			fromSHA = prevSHA
+		}
+		runStacksSync(ctx, destDir, stacksDir, repoName, fromSHA, newSHA, store, holder, infisicalCfg, bus)
+	} else {
+		// Scheduled syncs run every interval, so only surface no-ops when asked for.
+		level := slog.LevelDebug
+		if manual {
+			level = slog.LevelInfo
+		}
+		slog.Log(ctx, level, "repo already up to date", "repo", repoName, "sha", newSHA)
 	}
 	if bus != nil {
 		bus.Publish(state.ActivityEvent{Type: "done", Repo: repoName, Msg: repoName + " up to date"})
@@ -826,7 +822,7 @@ func main() {
 			if !repo.Enabled {
 				continue
 			}
-			syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, startupInfCfg, activityBus, startupDefaultInterval)
+			syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, startupInfCfg, activityBus, startupDefaultInterval, false)
 		}
 		refreshContainers(ctx, store, dockerHolder)
 	}
@@ -867,11 +863,12 @@ func main() {
 		if activityBus != nil {
 			activityBus.Publish(state.ActivityEvent{Type: "pulling", Repo: repoName, Msg: "Pulling " + repoName})
 		}
-		// Serialise with scheduled syncs on the same per-repo lock.
+		// Serialise with scheduled syncs on the same per-repo lock, held through
+		// the apply so the clone cannot move on while compose is reading it.
 		mu := repoLock(repoName)
 		mu.Lock()
-		_, gitErr := gitSyncToDisk(ctx, repoDB, cloneDir, cryptoKey, sqlDB)
-		mu.Unlock()
+		defer mu.Unlock()
+		repoDir, prevSHA, gitErr := gitSyncToDisk(ctx, repoDB, cloneDir, cryptoKey, sqlDB)
 		if gitErr != nil {
 			slog.Error("applyStack: git sync failed", "repo", repoName, "err", git.Redact(gitErr.Error()))
 			if activityBus != nil {
@@ -881,7 +878,16 @@ func main() {
 			activityBus.Publish(state.ActivityEvent{Type: "done", Repo: repoName, Msg: repoName + " up to date"})
 		}
 
-		applyStack(ctx, st.StackDir, stackName, repoName, store, dockerHolder, infCfg, activityBus)
+		plan := stackPlan{name: stackName, dir: st.StackDir}
+		newSHA, shaErr := headSHA(ctx, repoDir)
+		if shaErr != nil {
+			slog.Error("applyStack: resolve HEAD failed", "repo", repoName, "err", shaErr)
+			plan.diffFailed = true
+		} else {
+			plan = planStack(ctx, repoDir, st.StackDir, prevSHA, newSHA)
+			slog.Info("applying single stack", "repo", repoName, "stack", stackName, "from", prevSHA, "to", newSHA)
+		}
+		applyPlan(ctx, plan, repoDir, newSHA, repoName, store, dockerHolder, infCfg, activityBus)
 		refreshContainers(ctx, store, dockerHolder)
 	})
 
@@ -908,7 +914,7 @@ func main() {
 			if !dueForSync(repo.Name) {
 				continue
 			}
-			syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, infisicalCfg, activityBus, defaultInterval)
+			syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, infisicalCfg, activityBus, defaultInterval, false)
 		}
 		refreshContainers(ctx, store, dockerHolder)
 	}
@@ -963,7 +969,7 @@ func main() {
 				}
 				slog.Info("manual sync triggered", "repo", repo.Name)
 				resetBackoff(repo.Name)
-				syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, trigInfCfg, activityBus, defaultInterval)
+				syncRepoFromDB(ctx, repo, cloneDir, cryptoKey, sqlDB, store, dockerHolder, trigInfCfg, activityBus, defaultInterval, true)
 			}
 			refreshContainers(ctx, store, dockerHolder)
 			ticker.Reset(baseTick)
