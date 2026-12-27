@@ -33,7 +33,7 @@ The env vars below control runtime behaviour: logging, database, network, and au
 
 | Variable | Default | Description |
 |---|---|---|
-| `DASHBOARD_TOKEN` | _(none)_ | Bearer token to protect all `/api/*` endpoints. If unset, the API is open. The token can also be set (and changed without restart) from the Settings UI — the env var takes precedence over the UI-saved value. |
+| `DASHBOARD_TOKEN` | _(generated)_ | Bearer token required for all `/api/*` endpoints. If unset, the token saved in the Settings UI is used; if there is none, stackd generates one and writes it to `<CLONE_DIR>/dashboard_token`. The token can also be set (and changed without restart) from the Settings UI — the env var takes precedence over the UI-saved value. |
 
 ### Security
 
@@ -58,7 +58,7 @@ The env vars below control runtime behaviour: logging, database, network, and au
 
 ## Settings Managed via UI
 
-The following are **not** environment variables. They are configured through the dashboard **Settings** page and stored encrypted in the database:
+The following are **not** environment variables. They are configured through the dashboard **Settings** page and stored in the database (SSH keys, access tokens and the Infisical token are encrypted):
 
 | Setting | Where to configure |
 |---|---|
@@ -77,9 +77,6 @@ For the `DASHBOARD_TOKEN` specifically, the resolution order is:
 
 1. `DASHBOARD_TOKEN` environment variable (highest priority)
 2. Token saved via the Settings UI (stored in database)
-3. No auth (open access)
+3. A token generated on first start and written to `<CLONE_DIR>/dashboard_token`
 
 All other repository and credential settings are UI-only and have no env var equivalent.
-```
-
----

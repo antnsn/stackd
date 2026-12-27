@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
-	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
@@ -25,14 +24,6 @@ type ContainerDetail struct {
 	Ports     []string  `json:"ports"` // ["8080:80/tcp", ...]
 }
 
-type ContainerStatus string
-
-const (
-	StatusRunning  ContainerStatus = "running"
-	StatusStopped  ContainerStatus = "stopped"
-	StatusNotFound ContainerStatus = "not_found"
-)
-
 type Client struct {
 	cli *client.Client
 }
@@ -47,28 +38,6 @@ func New() (*Client, error) {
 
 func (c *Client) Close() error {
 	return c.cli.Close()
-}
-
-// GetContainerStatus returns the running state of a container by name.
-func (c *Client) GetContainerStatus(ctx context.Context, name string) (ContainerStatus, error) {
-	result, err := c.cli.ContainerList(ctx, client.ContainerListOptions{
-		All:     true,
-		Filters: make(client.Filters).Add("name", name),
-	})
-	if err != nil {
-		return StatusNotFound, fmt.Errorf("list containers: %w", err)
-	}
-	for _, ct := range result.Items {
-		for _, n := range ct.Names {
-			if n == "/"+name || n == name {
-				if ct.State == container.StateRunning {
-					return StatusRunning, nil
-				}
-				return StatusStopped, nil
-			}
-		}
-	}
-	return StatusNotFound, nil
 }
 
 // StreamLogs streams container logs to w until ctx is cancelled or the container stops.
@@ -295,24 +264,4 @@ func (c *Client) ExecResize(ctx context.Context, execID string, height, width ui
 		Width:  width,
 	})
 	return err
-}
-
-// ListStackContainers returns container names for the compose project at stackDir.
-func (c *Client) ListStackContainers(ctx context.Context, stackDir string) ([]string, error) {
-	projectName := composeProjectName(stackDir)
-
-	result, err := c.cli.ContainerList(ctx, client.ContainerListOptions{
-		All:     true,
-		Filters: make(client.Filters).Add("label", "com.docker.compose.project="+projectName),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list stack containers: %w", err)
-	}
-	names := make([]string, 0, len(result.Items))
-	for _, ct := range result.Items {
-		if len(ct.Names) > 0 {
-			names = append(names, strings.TrimPrefix(ct.Names[0], "/"))
-		}
-	}
-	return names, nil
 }

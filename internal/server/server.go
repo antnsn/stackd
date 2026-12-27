@@ -131,7 +131,7 @@ func (s *Server) registerRoutes() {
 	}
 
 	// GET / — serve index.html for the root; for all other paths try the
-	// embedded dist FS (covers favicon.svg, icons.svg, etc. from public/).
+	// embedded dist FS (covers favicon.svg, logo.svg, etc. from public/).
 	fileServer := http.FileServer(http.FS(staticFS))
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {

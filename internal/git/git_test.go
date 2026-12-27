@@ -84,17 +84,6 @@ func TestRedact(t *testing.T) {
 	}
 }
 
-func TestInjectPAT(t *testing.T) {
-	got := injectPAT("https://github.com/user/repo.git", "tok123")
-	if !strings.Contains(got, "tok123") || !strings.Contains(got, "@github.com") {
-		t.Fatalf("injectPAT did not embed token: %q", got)
-	}
-	// Invalid URL returned unchanged.
-	if got := injectPAT("::::", "tok"); got != "::::" {
-		t.Fatalf("injectPAT on invalid URL = %q, want unchanged", got)
-	}
-}
-
 func TestValidateRef(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -263,17 +263,6 @@ func resetBackoff(repoName string) {
 	b.suspended = false
 }
 
-// redactSecretEnv returns "[redacted]" if the env var name looks sensitive.
-func redactSecretEnv(key, value string) string {
-	upper := strings.ToUpper(key)
-	for _, s := range []string{"TOKEN", "SECRET", "KEY", "PASSWORD", "PASS", "CREDENTIAL"} {
-		if strings.Contains(upper, s) {
-			return "[redacted]"
-		}
-	}
-	return value
-}
-
 // ansiEscape strips ANSI colour/control escape sequences from s.
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[mGKHF]`)
 

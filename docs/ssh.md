@@ -50,20 +50,9 @@ To use the key for a repository:
 
 ## How stackd Handles known_hosts
 
-On every startup, stackd automatically:
+stackd trusts a git host the first time it connects and stores the host key in `<CLONE_DIR>/.ssh/known_hosts`. If the key changes later, the connection is refused. This applies to every host (GitHub, GitLab, self-hosted Gitea, …), and you do not need to add keys in advance.
 
-1. Runs `ssh-keyscan github.com` to fetch GitHub's current host keys
-2. Writes them to a private known_hosts file at `/tmp/stackd-ssh/known_hosts`
-3. Writes an SSH `config` file that sets `IdentityFile`, `UserKnownHostsFile`, and `StrictHostKeyChecking no`
-4. Sets `GIT_SSH_COMMAND` so all git operations use this config
-
-You do **not** need to pre-populate `~/.ssh/known_hosts` manually — stackd handles it on startup.
-
----
-
-## Adding Other Git Hosts
-
-Because stackd sets `StrictHostKeyChecking no` in its generated SSH config, unknown hosts (GitLab, self-hosted Gitea, etc.) will connect without host key verification. This is convenient but means SSH host spoofing would not be caught at the SSH layer. Mitigate this by running stackd inside a trusted network and enforcing TLS at the reverse proxy.
+Set `SSH_KNOWN_HOSTS_DIR` to keep the file somewhere else. The file is lost with the container unless the directory is mounted, and the host is then trusted anew.
 
 ---
 
@@ -83,16 +72,14 @@ Expected output: `Hi username! You've successfully authenticated…`
 
 ### Host key verification failed
 
-This should not occur because stackd sets `StrictHostKeyChecking no`. If it does:
+The host's key differs from the one stackd stored earlier. Check that the change is legitimate, for example against the fingerprints your git host publishes. Then remove the old key and sync again:
 
-- Check that `ssh-keyscan github.com` succeeds from the container's network
-- Ensure the container has outbound connectivity on port 22
+```sh
+docker exec stackd ssh-keygen -R github.com -f /var/lib/stackd/repos/.ssh/known_hosts
+```
 
 ### Repository not found / access denied
 
 - The deploy key must have **read** access to the repository
 - Confirm the git remote URL uses SSH format: `git@github.com:org/repo.git` (not `https://`)
 - Verify the correct SSH key is selected in Settings → Repositories for that repo
-```
-
----

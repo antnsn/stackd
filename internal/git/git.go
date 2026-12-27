@@ -197,18 +197,6 @@ func HeadSHA(ctx context.Context, repoDir string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// injectPAT returns a copy of rawURL with the PAT injected as username (and empty
-// password). Retained for reference/testing; the clone/fetch paths inject the
-// credential via an http.extraHeader instead so it never lands in .git/config.
-func injectPAT(rawURL, pat string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	u.User = url.UserPassword(pat, "")
-	return u.String()
-}
-
 // applyGitEnv sets GIT_ALLOW_PROTOCOL on every git command, GIT_SSH_COMMAND when
 // SSH auth is configured, and — for PAT auth — the http.extraHeader credential
 // via git's GIT_CONFIG_COUNT/KEY/VALUE protocol. Passing the PAT through the

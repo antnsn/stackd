@@ -441,10 +441,6 @@
     display: flex;
   }
 
-  .app-body--active {
-    display: flex;
-  }
-
   .sidebar-brand {
     /* Becomes a compact top strip */
     display: flex;

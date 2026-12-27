@@ -135,25 +135,6 @@
   min-width: 0;
 }
 
-.meta-item--error {
-  background: color-mix(in srgb, var(--status-stopped) 5%, transparent);
-}
-
-.meta-value--error-detail {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--status-stopped);
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 0;
-  padding: 6px 8px;
-  background: color-mix(in srgb, var(--status-stopped) 7%, transparent);
-  border-radius: var(--radius-sm);
-  border-left: 2px solid var(--status-stopped);
-  max-width: 100%;
-  overflow-x: auto;
-}
-
 .meta-label {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -199,10 +180,6 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 1px 5px;
-}
-
-.meta-item--error .meta-value {
-  color: var(--status-stopped);
 }
 
 /* ── Container tabs (one tab per container) ──────── */

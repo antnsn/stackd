@@ -1,6 +1,6 @@
 # API Reference
 
-The stackd HTTP API is served on the same port as the dashboard (default `8080`). All `/api/*` endpoints require a bearer token when `DASHBOARD_TOKEN` is set.
+The stackd HTTP API is served on the same port as the dashboard (default `8080`). All `/api/*` endpoints require a bearer token — see [Security](security.md#dashboard-authentication).
 
 ---
 
@@ -28,7 +28,7 @@ Unauthenticated requests to protected endpoints return `401 Unauthorized`.
 
 Returns the full current state as JSON: all repos, their stacks, and the global Infisical config.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/status
@@ -125,7 +125,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/status
 
 Triggers an immediate full sync (pull + apply all stacks) for the named repository. Subject to rate limiting.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 **Path parameter:** `repo` — the repository name as configured in Settings
 
@@ -148,7 +148,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/sync/do
 
 Force-applies a single stack: pulls the repo then runs `docker compose up -d` for that stack only. Used by the per-stack sync button in the dashboard detail panel.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 **Path parameters:** `repo` — repository name, `stack` — stack name
 
@@ -171,7 +171,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 Returns the raw content of the `docker-compose.yml` (or `compose.yaml`) file for a stack.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 **Path parameters:** `repo` — repository name, `stack` — stack name
 
@@ -190,7 +190,7 @@ Returns `404 Not Found` if the stack or compose file does not exist.
 
 Streams container logs as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events) (SSE).
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 **Path parameter:** `container` — the container name
 
@@ -245,7 +245,7 @@ ws://localhost:8080/api/exec/plex?token=your-token
 
 Streams live activity events (git pulls, stack applies) as Server-Sent Events. Used by the dashboard activity feed.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 **Response content type:** `text/event-stream`
 
@@ -281,7 +281,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 Starts a stopped container.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" \
@@ -296,7 +296,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 Stops a running container.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" \
@@ -309,7 +309,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 Restarts a container.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" \
@@ -322,7 +322,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 Returns system information about the running stackd instance.
 
-**Auth required:** Yes (when `DASHBOARD_TOKEN` is set)
+**Auth required:** Yes
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/settings/system
@@ -400,6 +400,3 @@ curl http://localhost:8080/metrics
 ```
 
 See [Observability](observability.md#prometheus-metrics) for the full metrics reference.
-```
-
----

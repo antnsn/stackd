@@ -20,7 +20,7 @@ stackd runs as a single Go binary inside a Docker container. At startup it initi
 1. **Logging initialised** — format (`json`/`text`) and level (`debug`/`info`/`warn`/`error`) applied from env vars
 2. **Database opened** — SQLite file or PostgreSQL connection; schema migrations applied automatically
 3. **Crypto key derived** — `SECRET_KEY` is stretched into a 32-byte AES key used for encrypting stored secrets
-4. **SSH setup** — `ssh-keyscan github.com` writes `known_hosts`; SSH config and `GIT_SSH_COMMAND` are set
+4. **SSH setup** — a private directory for `known_hosts` and temporary key files is created (`<CLONE_DIR>/.ssh`)
 5. **State store initialised** — empty in-memory `sync.RWMutex`-protected store created; Infisical state loaded from DB
 6. **Docker client connected** — connects to `/var/run/docker.sock`; stackd can still run (degraded) if Docker is unavailable
 7. **Startup sync** — all enabled repos from the database are synced immediately so the dashboard shows real state from the first request
@@ -152,6 +152,3 @@ Environment variables   (highest priority)
 ```
 
 The `DASHBOARD_TOKEN` env var overrides the token stored in the database. All other configuration (repos, SSH keys, Infisical) is DB-only with no env var equivalent.
-```
-
----

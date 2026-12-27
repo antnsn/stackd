@@ -336,30 +336,6 @@
   outline-offset: 2px;
 }
 
-.btn-close {
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.1s, color 0.1s;
-}
-
-.btn-close:hover {
-  background: color-mix(in srgb, var(--status-stopped) 10%, transparent);
-  color: var(--status-stopped);
-}
-
-.btn-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 /* ── Table ─────────────────────────────────────────────── */
 .table-wrap {
   overflow-x: auto;
@@ -545,68 +521,6 @@
 .btn-danger-confirm:hover {
   background: color-mix(in srgb, var(--status-stopped) 10%, transparent);
   color: var(--status-stopped);
-}
-
-/* ── Modal ─────────────────────────────────────────────── */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-  padding: var(--space-4);
-  animation: fadeIn 0.1s ease-out;
-}
-
-.modal {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  width: 100%;
-  max-width: 520px;
-  max-height: 90vh;
-  display: flex;
-  flex-direction: column;
-  animation: slideUp 0.15s ease-out;
-}
-
-@keyframes slideUp {
-  from { transform: translateY(8px); opacity: 0; }
-  to   { transform: translateY(0);   opacity: 1; }
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-4) var(--space-5) var(--space-3);
-  border-bottom: 1px solid var(--border-color);
-  flex-shrink: 0;
-}
-
-.modal-header h3 {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-xl);
-  font-weight: var(--font-bold);
-  color: var(--text-primary);
-}
-
-.modal-body {
-  overflow-y: auto;
-  padding: var(--space-5);
-  flex: 1;
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
-  border-top: 1px solid var(--border-color);
-  flex-shrink: 0;
 }
 
 /* ── Responsive ────────────────────────────────────────── */

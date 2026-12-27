@@ -45,6 +45,3 @@ Use [Docker Compose profiles](https://docs.docker.com/compose/profiles/) to run 
 ## Feature Requests
 
 If per-repo post-sync hooks are important to your workflow, please open an issue at [github.com/antnsn/stackd/issues](https://github.com/antnsn/stackd/issues). The database-driven configuration model makes per-repo hook commands a natural addition as a first-class repo setting.
-```
-
----

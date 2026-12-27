@@ -108,8 +108,8 @@ In Settings, set the **Infisical URL** field to point at your own instance (e.g.
 
 ## Secrets Masking in Logs
 
-stackd redacts sensitive values before writing to structured logs. Any env var whose name contains the following substrings (case-insensitive) is replaced with `[redacted]`:
+In the container details shown in the dashboard and API, env vars whose name contains one of these substrings (case-insensitive) are replaced with `[redacted]`:
 
 `TOKEN` · `SECRET` · `KEY` · `PASSWORD` · `PASS` · `CREDENTIAL`
 
-This means `POSTGRES_PASSWORD`, Infisical tokens, and SSH key values will never appear in plaintext log output.
+Output from `docker compose` and from containers is not masked, so a tool that prints a secret will expose it in the logs.

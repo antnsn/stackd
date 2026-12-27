@@ -3,7 +3,7 @@ package docker
 import "sync/atomic"
 
 // ClientHolder holds a *Client that can be swapped atomically. Reconnects made
-// via Set() are immediately visible to every goroutine calling Get(), which
+// via CompareAndSwap() are immediately visible to every goroutine calling Get(), which
 // removes the data race caused by mutating a shared *Client through a pointer.
 type ClientHolder struct {
 	p atomic.Pointer[Client]
@@ -24,14 +24,6 @@ func (h *ClientHolder) Get() *Client {
 		return nil
 	}
 	return h.p.Load()
-}
-
-// Set atomically replaces the current client.
-func (h *ClientHolder) Set(c *Client) {
-	if h == nil {
-		return
-	}
-	h.p.Store(c)
 }
 
 // CompareAndSwap atomically publishes new when the current client is still old,

@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   check:
-    name: vet & build
+    name: vet & build # required status check, keep the name
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -49,3 +49,6 @@ jobs:
 
       - name: go build
         run: go build ./...
+
+      - name: go test
+        run: go test -race ./...

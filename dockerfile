@@ -52,7 +52,7 @@ RUN wget -qO /etc/apk/keys/infisical.rsa.pub https://artifacts-cli.infisical.com
 ENV TZ=""
 RUN ln -sf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
-RUN mkdir /repos && mkdir -p /root/.ssh && chmod 700 /root/.ssh
+RUN mkdir -p /root/.ssh && chmod 700 /root/.ssh
 
 COPY --from=backend-builder /app/main /usr/local/bin/main
 
